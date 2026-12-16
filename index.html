@@ -281,7 +281,7 @@ async function remove(c,id){
 /* ---------- quem está agora ---------- */
 function personCard(p,live){
   return h("div",{class:"person",style:"--c:"+pcolor(p)},
-    h("span",{class:"dot "+(live?"blink":"still")}),
+    h("span",{class:"dot blink"}),
     h("div",{},h("b",{},p.name||"—"),h("small",{},(p.area||"")+(p.area&&live?" · ":"")+(live?"até "+fmtD(p.end):""))));
 }
 function renderTeam(){
