@@ -160,6 +160,10 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const pad=n=>String(n).padStart(2,"0");
 const ymd=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
 function toast(msg){const t=h("div",{class:"toast"},msg);document.body.append(t);setTimeout(()=>t.remove(),3500)}
+// cor fixa por pessoa
+const PCOLOR={gustavo:"#22c55e",lillian:"#ec4899",silvio:"#3b82f6",alexia:"#a78bfa",luziane:"#f97316",elivan:"#14b8a6",socorro:"#eab308"};
+const norm=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+const pcolor=p=>PCOLOR[norm(p.name)]||p.color||"#6d5efc";
 const D10=s=>String(s||"").slice(0,10);
 const fmtD=s=>{const m=D10(s).match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?m[3]+"/"+m[2]:""};
 
@@ -229,7 +233,7 @@ async function remove(c,id){
 
 /* ---------- quem está agora ---------- */
 function personCard(p,live){
-  return h("div",{class:"person",style:"--c:"+(p.color||"#6d5efc")},
+  return h("div",{class:"person",style:"--c:"+pcolor(p)},
     h("span",{class:"dot "+(live?"blink":"still")}),
     h("div",{},h("b",{},p.name||"—"),h("small",{},(p.area||"")+(p.area&&live?" · ":"")+(live?"até "+fmtD(p.end):""))));
 }
@@ -268,7 +272,7 @@ function renderScale(){
     const max=window.innerWidth<=640?4:5;
     grid.append(h("div",{class:"sday"+(d.getMonth()!==mo?" out":"")+(has&&mine.length?" hit":"")+(has&&!mine.length?" dim":"")+(state.sday===k?" pick":""),onclick:()=>{state.sday=state.sday===k?"":k;render()}},
       h("div",{class:"n"},d.getDate()),
-      mine.slice(0,max).map(p=>h("div",{class:"pc",style:"--c:"+(p.color||"#6d5efc"),title:p.name+" · "+(p.area||"")},p.name)),
+      mine.slice(0,max).map(p=>h("div",{class:"pc",style:"--c:"+pcolor(p),title:p.name+" · "+(p.area||"")},p.name)),
       mine.length>max?h("div",{class:"more"},"+"+(mine.length-max)):null));
   }
   const nav=h("div",{class:"calhead"},
@@ -279,11 +283,11 @@ function renderScale(){
   if(state.sday){
     const l=onDay(state.sday).filter(p=>!has||sel.has(p.name));
     detail=h("div",{class:"detail"},h("h4",{},"Dia "+state.sday.split("-").reverse().join("/")),
-      l.length?l.map(p=>h("div",{class:"li",style:"--c:"+(p.color||"#6d5efc")},h("span",{class:"dot"}),h("b",{},p.name),h("span",{class:"sub"},p.area||""))):h("div",{class:"empty"},"Ninguém escalado neste dia."));
+      l.length?l.map(p=>h("div",{class:"li",style:"--c:"+pcolor(p)},h("span",{class:"dot"}),h("b",{},p.name),h("span",{class:"sub"},p.area||""))):h("div",{class:"empty"},"Ninguém escalado neste dia."));
   }else if(has){
     const l=state.team.filter(p=>sel.has(p.name)).sort((a,b)=>D10(a.start).localeCompare(D10(b.start)));
     detail=h("div",{class:"detail"},h("h4",{},"Dias de "+[...sel].join(", ")),
-      l.map(p=>h("div",{class:"li",style:"--c:"+(p.color||"#6d5efc")},h("span",{class:"dot"}),h("b",{},(sel.size>1?p.name+" · ":"")+(D10(p.start)===D10(p.end)?fmtD(p.start):fmtD(p.start)+" a "+fmtD(p.end))),h("span",{class:"sub"},p.area||""))));
+      l.map(p=>h("div",{class:"li",style:"--c:"+pcolor(p)},h("span",{class:"dot"}),h("b",{},(sel.size>1?p.name+" · ":"")+(D10(p.start)===D10(p.end)?fmtD(p.start):fmtD(p.start)+" a "+fmtD(p.end))),h("span",{class:"sub"},p.area||""))));
   }
   return h("section",{class:"box"},
     h("h2",{},"Escala completa",h("span",{class:"sub"},"toque nos nomes para ver os dias de cada pessoa")),
