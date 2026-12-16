@@ -222,24 +222,41 @@ function dbStore(db){
 const RTDB_URL="https://calendario-recesso-default-rtdb.firebaseio.com";
 function rtdbStore(base){
   base=base.replace(/\/+$/,"");
-  const subs={};
-  const pull=async c=>{try{const r=await fetch(base+"/"+c+".json");const o=await r.json()||{};subs[c](Object.entries(o).map(([id,v])=>({...v,id})))}catch(e){}};
+  const subs={},seq={},timers={};let busy=0;
+  const pull=async c=>{
+    const my=(seq[c]=(seq[c]||0)+1);
+    try{
+      const r=await fetch(base+"/"+c+".json");const o=await r.json()||{};
+      if(my!==seq[c]||busy>0)return; // resposta velha ou escrita em andamento: ignora
+      subs[c](Object.entries(o).map(([id,v])=>({...v,id})));
+    }catch(e){}
+  };
+  const pullSoon=c=>{clearTimeout(timers[c]);timers[c]=setTimeout(()=>pull(c),250)};
+  const write=async(c,url,opt)=>{
+    busy++;
+    try{const r=await fetch(url,opt);if(!r.ok)throw new Error("write")}
+    finally{busy--;pullSoon(c)}
+  };
   return{
     shared:true,
     sub(c,fn){
       subs[c]=fn;pull(c);
-      try{const es=new EventSource(base+"/"+c+".json");es.addEventListener("put",()=>pull(c));es.addEventListener("patch",()=>pull(c));}catch(e){}
-      setInterval(()=>{if(!state.dragging)pull(c)},20000);
+      try{const es=new EventSource(base+"/"+c+".json");es.addEventListener("put",()=>pullSoon(c));es.addEventListener("patch",()=>pullSoon(c));}catch(e){}
+      setInterval(()=>{if(document.visibilityState==="visible"&&!state.dragging)pull(c)},45000);
+      document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")pullSoon(c)});
     },
-    async set(c,item){const o={...item};delete o.id;const r=await fetch(base+"/"+c+"/"+item.id+".json",{method:"PUT",body:JSON.stringify(o)});if(!r.ok)throw new Error("write")},
-    async del(c,id){const r=await fetch(base+"/"+c+"/"+id+".json",{method:"DELETE"});if(!r.ok)throw new Error("write")}
+    set(c,item){const o={...item};delete o.id;return write(c,base+"/"+c+"/"+item.id+".json",{method:"PUT",body:JSON.stringify(o)})},
+    del(c,id){return write(c,base+"/"+c+"/"+id+".json",{method:"DELETE"})}
   };
 }
 function attach(s){
   store=s;
   state.mode=s.shared?"shared":"local";
-  s.sub("team",l=>{state.team=l;if(!state.dragging)render()});
-  s.sub("tasks",l=>{state.tasks=l;if(!state.dragging)render()});
+  const sig=l=>JSON.stringify(l.slice().sort((a,b)=>a.id<b.id?-1:1).map(x=>Object.keys(x).sort().map(k=>[k,x[k]])));
+  const last={};
+  const feed=(k,key)=>l=>{const g=sig(l);if(last[key]===g)return;last[key]=g;state[k]=l;render()};
+  s.sub("team",feed("team","team"));
+  s.sub("tasks",feed("tasks","tasks"));
 }
 async function save(c,item){
   // atualização otimista
@@ -495,18 +512,28 @@ function renderAdm(){
 }
 
 /* ---------- render ---------- */
-function render(){
-  if(document.querySelector(".kcard.dragging"))return;
-  const app=$("#app");const y=scrollY;
+let rafId=0,dirty=false;
+function render(){if(rafId)return;rafId=requestAnimationFrame(()=>{rafId=0;doRender()})}
+function doRender(){
+  if(state.dragging||document.querySelector(".kcard.dragging"))return;
+  const app=$("#app");
+  const a=document.activeElement;
+  // não reconstrói enquanto a pessoa digita em um campo (aba ADM); refaz ao sair do campo
+  if(a&&app.contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)){dirty=true;return}
+  dirty=false;
+  const y=scrollY,bd=app.querySelector(".board"),bx=bd?bd.scrollLeft:0;
+  const cs={};app.querySelectorAll(".cards").forEach(c=>{cs[c.dataset.s]=c.scrollTop});
   const parts=[];
   if(state.mode==="local")parts.push(h("div",{class:"banner"},"Modo local: os dados ficam só neste aparelho (o banco compartilhado não está disponível)."));
   if(state.tab==="painel")parts.push(renderTeam(),renderScale(),renderCal(),renderBoard());
-  else parts.push(renderAdm());
-  // não reconstrói enquanto digita em campo da aba ADM
-  const a=document.activeElement;
-  if(state.tab==="adm"&&a&&app.contains(a)&&/INPUT|TEXTAREA/.test(a.tagName)&&a.type!=="color"&&a.value!==a.defaultValue&&false)return;
-  app.replaceChildren(...parts);scrollTo(0,y);
+  else if(state.admOk)parts.push(renderAdm());
+  else{state.tab="painel";parts.push(renderTeam(),renderScale(),renderCal(),renderBoard())}
+  app.replaceChildren(...parts);
+  const nb=app.querySelector(".board");if(nb)nb.scrollLeft=bx;
+  app.querySelectorAll(".cards").forEach(c=>{if(cs[c.dataset.s])c.scrollTop=cs[c.dataset.s]});
+  scrollTo(0,y);
 }
+document.addEventListener("focusout",()=>{if(dirty)setTimeout(()=>{if(!document.activeElement||!$("#app").contains(document.activeElement))render()},50)});
 (function(){
   const root=document.documentElement,btn=$("#theme");
   const sys=()=>matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";
@@ -518,9 +545,32 @@ function render(){
   paint();
 })();
 $("#tPainel").onclick=()=>{state.tab="painel";$("#tPainel").classList.add("on");$("#tAdm").classList.remove("on");render()};
-$("#tAdm").onclick=()=>{state.tab="adm";$("#tAdm").classList.add("on");$("#tPainel").classList.remove("on");render()};
-setInterval(()=>{if(state.tab==="painel"&&!state.dragging&&!$("#layer").children.length)render()},30000);
-addEventListener("resize",()=>{if(!state.dragging)render()});
+// Acesso à aba ADM protegido por senha (verificada no navegador; guarda só o hash)
+const ADM_SALT="rc-adm-v1:",ADM_HASH="402418ecda9ec59ec8672613b42a0b6c17d62323491512d0a38f56b55e4f42f8";
+const sha=async t=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t)))].map(b=>b.toString(16).padStart(2,"0")).join("");
+try{state.admOk=sessionStorage.getItem("rc_adm")===ADM_HASH}catch(e){state.admOk=false}
+function goAdm(){state.tab="adm";$("#tAdm").classList.add("on");$("#tPainel").classList.remove("on");render()}
+function askPass(){
+  const close=()=>$("#layer").replaceChildren();
+  const inp=h("input",{type:"password",placeholder:"Senha do ADM",autocomplete:"current-password"});
+  const err=h("div",{class:"empty",style:"color:#dc2626;min-height:20px"});
+  const go=async()=>{
+    let ok=false;
+    try{ok=(await sha(ADM_SALT+inp.value))===ADM_HASH}catch(e){err.textContent="Navegador sem suporte para validar a senha.";return}
+    if(ok){state.admOk=true;try{sessionStorage.setItem("rc_adm",ADM_HASH)}catch(e){}close();goAdm()}
+    else{err.textContent="Senha incorreta.";inp.value="";inp.focus()}
+  };
+  inp.addEventListener("keydown",e=>{if(e.key==="Enter")go()});
+  const ov=h("div",{class:"ov",onclick:e=>{if(e.target===ov)close()}},
+    h("div",{class:"modal"},h("h3",{},"🔒 Área do ADM"),h("p",{class:"note",style:"margin:0"},"Digite a senha para editar a escala da equipe."),inp,err,
+      h("div",{class:"actions"},h("span",{class:"spacer"}),h("button",{class:"btn",onclick:close},"Cancelar"),h("button",{class:"btn pri",onclick:go},"Entrar"))));
+  $("#layer").replaceChildren(ov);inp.focus();
+}
+$("#tAdm").onclick=()=>{state.admOk?goAdm():askPass()};
+let lastDay=ymd(new Date());
+setInterval(()=>{const d=ymd(new Date());if(d!==lastDay){lastDay=d;render()}},60000); // só refaz quando vira o dia
+let rz=0,bp=innerWidth<=640?2:innerWidth<=900?1:0;
+addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{const n=innerWidth<=640?2:innerWidth<=900?1:0;if(n!==bp){bp=n;render()}},200)});
 render();
 })();
 </script>
